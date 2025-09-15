@@ -1,0 +1,316 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User roles enum
+enum UserRole {
+  CUSTOMER
+  MERCHANT
+  STAFF
+  ADMIN
+}
+
+// Loyalty card types enum
+enum LoyaltyCardType {
+  STAMPS
+  CASHBACK
+  DISCOUNT
+  MEMBERSHIP
+  GIFT_CARD
+  MULTIPASS
+}
+
+// Transaction types enum
+enum TransactionType {
+  EARN_POINTS
+  REDEEM_REWARD
+  PURCHASE
+  REFUND
+  BONUS
+  REFERRAL
+}
+
+// Reward types enum
+enum RewardType {
+  DISCOUNT_PERCENTAGE
+  DISCOUNT_FIXED
+  FREE_ITEM
+  CASHBACK
+  POINTS
+  STAMP
+  GIFT_CARD
+}
+
+// Membership tier levels
+enum MembershipTier {
+  BRONZE
+  SILVER
+  GOLD
+  PLATINUM
+  DIAMOND
+}
+
+// Notification types
+enum NotificationType {
+  WELCOME
+  REWARD_EARNED
+  REWARD_REDEEMED
+  POINTS_EARNED
+  PROMOTION
+  REMINDER
+  REFERRAL
+}
+
+// User model
+model User {
+  id                String             @id @default(cuid())
+  email             String             @unique
+  password          String
+  firstName         String
+  lastName          String
+  phone             String?
+  avatar            String?
+  role              UserRole           @default(CUSTOMER)
+  isActive          Boolean            @default(true)
+  isEmailVerified   Boolean            @default(false)
+  emailVerifiedAt   DateTime?
+  lastLoginAt       DateTime?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  
+  // Relationships
+  merchantProfile   MerchantProfile?
+  customerProfile   CustomerProfile?
+  loyaltyCards      LoyaltyCard[]      @relation("MerchantCards")
+  enrollments       CardEnrollment[]
+  transactions      Transaction[]
+  notifications     Notification[]
+  referrals         Referral[]         @relation("ReferrerUser")
+  referredBy        Referral[]         @relation("ReferredUser")
+  refreshTokens     RefreshToken[]
+  
+  @@map("users")
+}
+
+// Merchant profile
+model MerchantProfile {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  businessName    String
+  businessType    String?
+  description     String?
+  website         String?
+  logo            String?
+  address         String?
+  city            String?
+  state           String?
+  country         String?
+  postalCode      String?
+  phone           String?
+  taxId           String?
+  isVerified      Boolean  @default(false)
+  verifiedAt      DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  // Relationships
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("merchant_profiles")
+}
+
+// Customer profile
+model CustomerProfile {
+  id              String          @id @default(cuid())
+  userId          String          @unique
+  dateOfBirth     DateTime?
+  gender          String?
+  preferences     Json?           // Store customer preferences as JSON
+  totalPoints     Int             @default(0)
+  totalSpent      Decimal         @default(0)
+  membershipTier  MembershipTier  @default(BRONZE)
+  referralCode    String          @unique
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  
+  // Relationships
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("customer_profiles")
+}
+
+// Loyalty card model
+model LoyaltyCard {
+  id                String            @id @default(cuid())
+  merchantId        String
+  name              String
+  description       String?
+  type              LoyaltyCardType
+  isActive          Boolean           @default(true)
+  maxStamps         Int?              // For stamp cards
+  pointsPerDollar   Decimal?          // For cashback cards
+  discountPercent   Decimal?          // For discount cards
+  minimumSpend      Decimal?          // Minimum spend requirement
+  validFrom         DateTime?
+  validUntil        DateTime?
+  termsConditions   String?
+  backgroundColor   String            @default("#3B82F6")
+  textColor         String            @default("#FFFFFF")
+  logo              String?
+  qrCode            String            @unique
+  totalEnrollments  Int               @default(0)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  
+  // Relationships
+  merchant          User              @relation("MerchantCards", fields: [merchantId], references: [id], onDelete: Cascade)
+  enrollments       CardEnrollment[]
+  rewards           Reward[]
+  transactions      Transaction[]
+  
+  @@map("loyalty_cards")
+}
+
+// Card enrollment (customer joining a loyalty program)
+model CardEnrollment {
+  id              String       @id @default(cuid())
+  customerId      String
+  loyaltyCardId   String
+  currentStamps   Int          @default(0)
+  currentPoints   Decimal      @default(0)
+  totalSpent      Decimal      @default(0)
+  memberSince     DateTime     @default(now())
+  lastActivity    DateTime     @default(now())
+  isActive        Boolean      @default(true)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  
+  // Relationships
+  customer        User         @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  loyaltyCard     LoyaltyCard  @relation(fields: [loyaltyCardId], references: [id], onDelete: Cascade)
+  transactions    Transaction[]
+  
+  @@unique([customerId, loyaltyCardId])
+  @@map("card_enrollments")
+}
+
+// Rewards model
+model Reward {
+  id              String       @id @default(cuid())
+  loyaltyCardId   String
+  name            String
+  description     String?
+  type            RewardType
+  value           Decimal      // Discount amount, points required, etc.
+  requiredStamps  Int?         // For stamp-based rewards
+  requiredPoints  Decimal?     // For point-based rewards
+  isActive        Boolean      @default(true)
+  validFrom       DateTime?
+  validUntil      DateTime?
+  maxRedemptions  Int?         // Limit per customer
+  totalRedeemed   Int          @default(0)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  
+  // Relationships
+  loyaltyCard     LoyaltyCard  @relation(fields: [loyaltyCardId], references: [id], onDelete: Cascade)
+  transactions    Transaction[]
+  
+  @@map("rewards")
+}
+
+// Transaction model
+model Transaction {
+  id              String           @id @default(cuid())
+  customerId      String
+  loyaltyCardId   String?
+  enrollmentId    String?
+  rewardId        String?
+  type            TransactionType
+  amount          Decimal?         // Purchase amount or reward value
+  points          Decimal?         // Points earned or redeemed
+  stamps          Int?             // Stamps earned
+  description     String?
+  metadata        Json?            // Additional transaction data
+  createdAt       DateTime         @default(now())
+  
+  // Relationships
+  customer        User             @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  loyaltyCard     LoyaltyCard?     @relation(fields: [loyaltyCardId], references: [id], onDelete: SetNull)
+  enrollment      CardEnrollment?  @relation(fields: [enrollmentId], references: [id], onDelete: SetNull)
+  reward          Reward?          @relation(fields: [rewardId], references: [id], onDelete: SetNull)
+  
+  @@map("transactions")
+}
+
+// Referral system
+model Referral {
+  id              String    @id @default(cuid())
+  referrerId      String
+  referredId      String
+  referralCode    String
+  bonusAwarded    Boolean   @default(false)
+  bonusAmount     Decimal?
+  createdAt       DateTime  @default(now())
+  
+  // Relationships
+  referrer        User      @relation("ReferrerUser", fields: [referrerId], references: [id], onDelete: Cascade)
+  referred        User      @relation("ReferredUser", fields: [referredId], references: [id], onDelete: Cascade)
+  
+  @@unique([referrerId, referredId])
+  @@map("referrals")
+}
+
+// Notifications
+model Notification {
+  id              String           @id @default(cuid())
+  userId          String
+  type            NotificationType
+  title           String
+  message         String
+  data            Json?            // Additional notification data
+  isRead          Boolean          @default(false)
+  readAt          DateTime?
+  createdAt       DateTime         @default(now())
+  
+  // Relationships
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("notifications")
+}
+
+// Refresh tokens for JWT
+model RefreshToken {
+  id              String    @id @default(cuid())
+  userId          String
+  token           String    @unique
+  expiresAt       DateTime
+  createdAt       DateTime  @default(now())
+  
+  // Relationships
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("refresh_tokens")
+}
+
+// Analytics and reporting (optional)
+model Analytics {
+  id              String    @id @default(cuid())
+  merchantId      String?
+  loyaltyCardId   String?
+  metric          String    // e.g., 'enrollments', 'redemptions', 'revenue'
+  value           Decimal
+  date            DateTime  @db.Date
+  createdAt       DateTime  @default(now())
+  
+  @@unique([merchantId, loyaltyCardId, metric, date])
+  @@map("analytics")
+}
